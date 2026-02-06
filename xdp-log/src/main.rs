@@ -1,5 +1,10 @@
+use std::time::Duration;
+
 use anyhow::Context as _;
-use aya::programs::{Xdp, XdpFlags};
+use aya::{
+    maps::HashMap,
+    programs::{KProbe, Xdp, XdpFlags},
+};
 use clap::Parser;
 #[rustfmt::skip]
 use log::{debug, warn};
@@ -54,10 +59,29 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let Opt { iface } = opt;
+
     let program: &mut Xdp = ebpf.program_mut("xdp_log").unwrap().try_into()?;
     program.load()?;
     program.attach(&iface, XdpFlags::default())
         .context("failed to attach the XDP program with default flags - try changing XdpFlags::default() to XdpFlags::SKB_MODE")?;
+
+    let kprobe_hello: &mut KProbe = ebpf.program_mut("hello").unwrap().try_into()?;
+    kprobe_hello.load()?;
+    kprobe_hello.attach("execve", 0)?;
+
+    let map = ebpf
+        .map_mut("COUNTER_TABLE")
+        .context("failed to get the counter map table")?;
+    let counter_table: aya::maps::HashMap<&mut _, u32, u64> = HashMap::try_from(map)?;
+
+    loop {
+        print!("counter");
+        for result in counter_table.iter() {
+            let (uid, count) = result?;
+            println!("UID {} => {}", uid, count);
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
 
     let ctrl_c = signal::ctrl_c();
     println!("Waiting for Ctrl-C...");
