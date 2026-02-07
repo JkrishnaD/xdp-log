@@ -1,9 +1,15 @@
+use std::ptr;
+
 use anyhow::Context as _;
-use aya::programs::{Xdp, XdpFlags};
+use aya::{
+    maps::RingBuf,
+    programs::{KProbe, Xdp, XdpFlags},
+};
 use clap::Parser;
 #[rustfmt::skip]
 use log::{debug, warn};
 use tokio::signal;
+use xdp_log_common::Data;
 
 #[derive(Debug, Parser)]
 struct Opt {
@@ -59,10 +65,39 @@ async fn main() -> anyhow::Result<()> {
     program.attach(&iface, XdpFlags::default())
         .context("failed to attach the XDP program with default flags - try changing XdpFlags::default() to XdpFlags::SKB_MODE")?;
 
-    let ctrl_c = signal::ctrl_c();
-    println!("Waiting for Ctrl-C...");
-    ctrl_c.await?;
-    println!("Exiting...");
+    let hello: &mut KProbe = ebpf.program_mut("hello").unwrap().try_into()?;
+    hello.load()?;
+    hello.attach("execve", 0)?;
 
-    Ok(())
+    let map = ebpf
+        .map_mut("OUTPUT")
+        .context("Failed to get the events map from the kernel")?;
+
+    let mut output: RingBuf<_> = RingBuf::try_from(map)?;
+
+    loop {
+        while let Some(record) = events.next() {
+            let data = unsafe { ptr::read_unaligned(record.as_ptr() as *const Data) };
+
+            println!(
+                "pid={} uid={} comm={} msg={}",
+                data.pid,
+                data.uid,
+                bytes_to_str(&data.command),
+                bytes_to_str(&data.message)
+            )
+        }
+    }
+
+    // let ctrl_c = signal::ctrl_c();
+    // println!("Waiting for Ctrl-C...");
+    // ctrl_c.await?;
+    // println!("Exiting...");
+
+    // Ok(())
+}
+
+pub fn bytes_to_str(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).to_string()
 }
