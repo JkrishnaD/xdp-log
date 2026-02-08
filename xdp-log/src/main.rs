@@ -1,5 +1,10 @@
+use core::time;
+
 use anyhow::Context as _;
-use aya::programs::{Xdp, XdpFlags};
+use aya::{
+    maps::ProgramArray,
+    programs::{KProbe, ProgramFd, RawTracePoint, Xdp, XdpFlags},
+};
 use clap::Parser;
 #[rustfmt::skip]
 use log::{debug, warn};
@@ -58,6 +63,29 @@ async fn main() -> anyhow::Result<()> {
     program.load()?;
     program.attach(&iface, XdpFlags::default())
         .context("failed to attach the XDP program with default flags - try changing XdpFlags::default() to XdpFlags::SKB_MODE")?;
+
+    let hello: &mut RawTracePoint = ebpf.program_mut("hello").unwrap().try_into()?;
+    hello.load()?;
+    hello.attach("sys_enter");
+
+    let execve: &mut ProgramFd = ebpf.program_mut("hello_execve").unwrap().try_into()?;
+    execve.load()?;
+
+    let timer: &mut ProgramFd = ebpf.program_mut("hello_timer").unwrap().try_into()?;
+    time.load()?;
+
+    let ignore: &mut ProgramFd = ebpf.program_mut("ignore_opcode").unwrap().try_into()?;
+    ignore.load()?;
+
+    let mut syscall_map = ProgramArray::try_from(ebpf.map_mut("syscall")?)?;
+
+    syscall_map.set(59, execve, 0);
+    syscall_map.set(222, timer, 0);
+    syscall_map.set(226, timer, 0);
+
+    syscall_map.set(21, ignore, 0);
+
+    aya_log::EbpfLogger::init(&mut ebpf);
 
     let ctrl_c = signal::ctrl_c();
     println!("Waiting for Ctrl-C...");
