@@ -1,9 +1,12 @@
 use anyhow::Context as _;
-use aya::programs::{Xdp, XdpFlags};
+use aya::{
+    maps::Array,
+    programs::{Xdp, XdpFlags},
+};
 use clap::Parser;
 #[rustfmt::skip]
 use log::{debug, warn};
-use tokio::signal;
+// use tokio::signal;
 
 #[derive(Debug, Parser)]
 struct Opt {
@@ -56,13 +59,26 @@ async fn main() -> anyhow::Result<()> {
     let Opt { iface } = opt;
     let program: &mut Xdp = ebpf.program_mut("xdp_log").unwrap().try_into()?;
     program.load()?;
-    program.attach(&iface, XdpFlags::default())
+    program.attach(&iface, XdpFlags::SKB_MODE)
         .context("failed to attach the XDP program with default flags - try changing XdpFlags::default() to XdpFlags::SKB_MODE")?;
 
-    let ctrl_c = signal::ctrl_c();
-    println!("Waiting for Ctrl-C...");
-    ctrl_c.await?;
-    println!("Exiting...");
+    let map = ebpf
+        .map_mut("COUNTER")
+        .context("Failed to get the events map from the kernel")?;
+    let counter: Array<_, u32> = Array::try_from(map)?;
 
-    Ok(())
+    println!("Waiting for Ctrl-C...");
+
+    loop {
+        let value = counter.get(&0, 0).unwrap_or(0);
+        println!("Hello World counter = {}", value);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+
+    // let ctrl_c = signal::ctrl_c();
+    // println!("Waiting for Ctrl-C...");
+    // ctrl_c.await?;
+    // println!("Exiting...");
+
+    // Ok(())
 }
